@@ -31,10 +31,10 @@ jobs:
           npx cap copy android
           npx cap sync android
 
-      - name: Set up Java JDK 21
-        uses: actions/setup-java@v5
+      - name: Set up Java JDK 17
+        uses: actions/setup-java@v4
         with:
-          java-version: '21'
+          java-version: '17'
           distribution: 'temurin'
 
       - name: Validate Android Project & Wrapper
@@ -62,8 +62,8 @@ jobs:
                   return False
 
           if not is_jar_valid(jar_path):
-              print('Wrapper jar missing or invalid. Auto-downloading official Gradle 8.2 wrapper jar...')
-              url = 'https://raw.githubusercontent.com/gradle/gradle/v8.2.0/gradle/wrapper/gradle-wrapper.jar'
+              print('Wrapper jar missing or invalid. Auto-downloading official Gradle 8.5 wrapper jar...')
+              url = 'https://raw.githubusercontent.com/gradle/gradle/v8.5.0/gradle/wrapper/gradle-wrapper.jar'
               req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0'})
               with urllib.request.urlopen(req) as resp:
                   content = resp.read()
