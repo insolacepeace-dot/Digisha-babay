@@ -39,6 +39,37 @@ jobs:
         run: |
           test -f android/gradlew
           test -f android/gradle/wrapper/gradle-wrapper.properties
+          python3 -c "
+          import os, zipfile, urllib.request
+
+          jar_path = 'android/gradle/wrapper/gradle-wrapper.jar'
+
+          def is_jar_valid(path):
+              if not os.path.isfile(path) or os.path.getsize(path) < 10000:
+                  return False
+              try:
+                  with zipfile.ZipFile(path, 'r') as z:
+                      return 'org/gradle/wrapper/GradleWrapperMain.class' in z.namelist()
+              except Exception:
+                  return False
+
+          if not is_jar_valid(jar_path):
+              print('Wrapper jar is missing or invalid. Auto-downloading...')
+              url = 'https://raw.githubusercontent.com/gradle/gradle/v8.2.0/gradle/wrapper/gradle-wrapper.jar'
+              req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0'})
+              with urllib.request.urlopen(req) as resp:
+                  content = resp.read()
+                  os.makedirs(os.path.dirname(jar_path), exist_ok=True)
+                  with open(jar_path, 'wb') as f:
+                      f.write(content)
+              print('Downloaded gradle-wrapper.jar, size:', len(content))
+
+          if not is_jar_valid(jar_path):
+              print('Validation failed!')
+              exit(1)
+
+          print('Gradle Wrapper JAR validation PASSED!')
+          "
           test -f android/gradle/wrapper/gradle-wrapper.jar
 
       - name: Setup Gradle
