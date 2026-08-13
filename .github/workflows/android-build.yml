@@ -62,8 +62,8 @@ jobs:
                   return False
 
           if not is_jar_valid(jar_path):
-              print('Wrapper jar missing or invalid. Auto-downloading official Gradle 8.5 wrapper jar...')
-              url = 'https://raw.githubusercontent.com/gradle/gradle/v8.5.0/gradle/wrapper/gradle-wrapper.jar'
+              print('Wrapper jar missing or invalid. Auto-downloading official Gradle 8.6 wrapper jar...')
+              url = 'https://raw.githubusercontent.com/gradle/gradle/v8.6.0/gradle/wrapper/gradle-wrapper.jar'
               req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0'})
               with urllib.request.urlopen(req) as resp:
                   content = resp.read()
@@ -95,7 +95,9 @@ jobs:
           chmod +x gradlew
           java -version
           ./gradlew --version
-          ./gradlew clean assembleDebug --refresh-dependencies --stacktrace
+          ./gradlew --stop
+          ./gradlew clean --refresh-dependencies
+          ./gradlew assembleDebug --stacktrace --no-daemon
 
       - name: Locate and Verify Generated APK
         run: |
