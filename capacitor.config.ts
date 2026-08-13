@@ -1,26 +1,17 @@
-const config = {
+import type { CapacitorConfig } from '@capacitor/cli';
+
+const config: CapacitorConfig = {
   appId: 'com.diguu.ai',
   appName: 'DIGUU AI',
   webDir: 'dist',
-  bundledWebRuntime: false,
+  server: {
+    androidScheme: 'https'
+  },
   plugins: {
     SplashScreen: {
       launchShowDuration: 1500,
       backgroundColor: '#020617',
       showSpinner: false
-    },
-    Permissions: {
-      permissions: [
-        'camera',
-        'microphone',
-        'notifications',
-        'location',
-        'storage',
-        'phone',
-        'sms',
-        'contacts',
-        'accessibility'
-      ]
     }
   }
 };

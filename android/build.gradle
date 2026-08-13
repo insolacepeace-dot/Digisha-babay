@@ -10,7 +10,7 @@ buildscript {
     }
 }
 
-apply from: "capacitor.build.gradle"
+apply from: "variables.gradle"
 
 allprojects {
     repositories {
