@@ -34,7 +34,11 @@ import { CustomizationView } from './components/CustomizationView';
 import { PermissionsModal } from './components/PermissionsModal';
 import { QuickActionsModal } from './components/QuickActionsModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { requestNativeAndroidPermissions } from './utils/nativeBridge';
+import { 
+  checkNativePermissions, 
+  requestSingleNativePermission, 
+  openNativeAppSettings 
+} from './utils/nativeBridge';
 
 import { 
   detectTextLanguage, 
@@ -79,17 +83,23 @@ export default function App() {
     }
   }, [userProfile]);
 
-  // Auto trigger native Android runtime permission request on app launch
+  // Synchronize every toggle with actual Android permission state on startup & resume
   useEffect(() => {
-    requestNativeAndroidPermissions().then((grantedResults) => {
-      setPermissions((prev) => ({
-        ...prev,
-        microphone: grantedResults.microphone ?? prev.microphone,
-        camera: grantedResults.camera ?? prev.camera,
-        location: grantedResults.location ?? prev.location,
-        notifications: grantedResults.notifications ?? prev.notifications,
-      }));
-    });
+    const syncPermissions = () => {
+      checkNativePermissions().then((realStates) => {
+        setPermissions(realStates);
+      });
+    };
+
+    syncPermissions();
+
+    window.addEventListener('focus', syncPermissions);
+    document.addEventListener('visibilitychange', syncPermissions);
+
+    return () => {
+      window.removeEventListener('focus', syncPermissions);
+      document.removeEventListener('visibilitychange', syncPermissions);
+    };
   }, []);
 
   // Chat & Voice States with LocalStorage
@@ -516,47 +526,21 @@ export default function App() {
     setSelectedQuickAction(null);
   }, []);
 
-  // Permission Toggle Handler with Real Native Android Request Trigger
+  // Permission Toggle Handler with Real Native Android Request Trigger & State Check
   const handleTogglePermission = useCallback(async (key: keyof AppPermissions) => {
-    setPermissions((prev) => {
-      const nextState = !prev[key];
-      return { ...prev, [key]: nextState };
-    });
+    const res = await requestSingleNativePermission(key);
 
-    if (!permissions[key]) {
-      if (key === 'microphone') {
-        try {
-          const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-          stream.getTracks().forEach((t) => t.stop());
-          setPermissions((prev) => ({ ...prev, microphone: true }));
-        } catch (e) {
-          console.warn('Microphone permission denied:', e);
-          setPermissions((prev) => ({ ...prev, microphone: false }));
-        }
-      } else if (key === 'camera') {
-        try {
-          const stream = await navigator.mediaDevices.getUserMedia({ video: true });
-          stream.getTracks().forEach((t) => t.stop());
-          setPermissions((prev) => ({ ...prev, camera: true }));
-        } catch (e) {
-          console.warn('Camera permission denied:', e);
-          setPermissions((prev) => ({ ...prev, camera: false }));
-        }
-      } else if (key === 'location') {
-        if ('geolocation' in navigator) {
-          navigator.geolocation.getCurrentPosition(
-            () => setPermissions((prev) => ({ ...prev, location: true })),
-            () => setPermissions((prev) => ({ ...prev, location: false }))
-          );
-        }
-      } else if (key === 'notifications') {
-        if ('Notification' in window) {
-          const res = await Notification.requestPermission();
-          setPermissions((prev) => ({ ...prev, notifications: res === 'granted' }));
+    if (res.granted) {
+      setPermissions((prev) => ({ ...prev, [key]: true }));
+    } else {
+      setPermissions((prev) => ({ ...prev, [key]: false }));
+      if (res.permanentlyDenied) {
+        if (typeof window !== 'undefined' && window.confirm(`Android permission for ${key} was denied or restricted. Would you like to open Android App Info Settings to enable it?`)) {
+          openNativeAppSettings();
         }
       }
     }
-  }, [permissions]);
+  }, []);
 
   return (
     <div className="h-[100dvh] min-h-[100dvh] max-h-[100dvh] flex flex-col overflow-hidden bg-slate-950 text-slate-100 font-sans selection:bg-pink-500 selection:text-white gpu-accel">

@@ -30,13 +30,28 @@ var import_dotenv = __toESM(require("dotenv"), 1);
 import_dotenv.default.config();
 var app = (0, import_express.default)();
 app.use(import_express.default.json({ limit: "10mb" }));
-var getAiClient = () => {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) {
-    throw new Error("GEMINI_API_KEY environment variable is missing.");
+var getApiKeyFromReq = (req) => {
+  if (!req) return void 0;
+  const headerKey = req.headers["x-gemini-api-key"];
+  if (headerKey && headerKey.trim()) return headerKey.trim();
+  const authHeader = req.headers.authorization;
+  if (authHeader && authHeader.startsWith("Bearer ")) {
+    const bearerKey = authHeader.substring(7).trim();
+    if (bearerKey && bearerKey.length > 5) return bearerKey;
+  }
+  if (req.body?.customApiKey && typeof req.body.customApiKey === "string" && req.body.customApiKey.trim()) {
+    return req.body.customApiKey.trim();
+  }
+  return void 0;
+};
+var getAiClient = (req) => {
+  const customApiKey = getApiKeyFromReq(req);
+  const apiKey = customApiKey || process.env.VITE_GEMINI_API_KEY || process.env.GEMINI_API_KEY;
+  if (!apiKey || !apiKey.trim()) {
+    throw new Error("Free Gemini API Key set karne ke liye Profile tab me jayein.");
   }
   return new import_genai.GoogleGenAI({
-    apiKey,
+    apiKey: apiKey.trim(),
     httpOptions: {
       headers: {
         "User-Agent": "aistudio-build"
@@ -44,14 +59,50 @@ var getAiClient = () => {
     }
   });
 };
+async function generateContentWithFallback(ai, params) {
+  const modelsToTry = [
+    params.primaryModel || "gemini-3.6-flash",
+    "gemini-3.6-flash",
+    "gemini-3.1-flash-lite",
+    "gemini-2.5-flash-lite",
+    "gemini-2.5-pro"
+  ];
+  const uniqueModels = Array.from(new Set(modelsToTry));
+  let lastError = null;
+  for (const modelName of uniqueModels) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const response = await ai.models.generateContent({
+          model: modelName,
+          contents: params.contents,
+          config: params.config
+        });
+        return response;
+      } catch (err) {
+        lastError = err;
+        const errStr = String(err?.message || err);
+        const isQuota = err?.status === "RESOURCE_EXHAUSTED" || err?.code === 429 || errStr.includes("quota") || errStr.includes("429");
+        console.warn(`[Gemini Fallback] Model ${modelName} issue (${isQuota ? "Quota/429" : "Error"}): ${errStr.slice(0, 120)}...`);
+        if (isQuota) {
+          break;
+        }
+        if (attempt < 1) {
+          await new Promise((r) => setTimeout(r, 600));
+        }
+      }
+    }
+  }
+  throw lastError;
+}
 app.get("/api/health", (_req, res) => {
   res.json({ status: "ok", app: "DIGUU AI", time: (/* @__PURE__ */ new Date()).toISOString() });
 });
 app.post("/api/chat", async (req, res) => {
+  let targetUserName = "Tarun";
   try {
     const { message, history, userProfile, memories, personality, languageMode } = req.body;
-    const ai = getAiClient();
-    const targetUserName = userProfile?.name || userProfile?.nickname || "Tarun";
+    const ai = getAiClient(req);
+    targetUserName = userProfile?.name || userProfile?.nickname || "Tarun";
     const targetAiName = userProfile?.aiName || "DIGUU AI";
     const memContext = Array.isArray(memories) && memories.length > 0 ? `
 User Saved Memories & Preferences:
@@ -91,8 +142,8 @@ Rules:
       role: "user",
       parts: [{ text: message }]
     });
-    const response = await ai.models.generateContent({
-      model: "gemini-3.6-flash",
+    const response = await generateContentWithFallback(ai, {
+      primaryModel: "gemini-3.6-flash",
       contents,
       config: {
         systemInstruction,
@@ -100,20 +151,21 @@ Rules:
       }
     });
     res.json({
-      text: response.text || "Main yahan hoon aapke liye! \u{1F495} Tell me what you need."
+      text: response.text
     });
   } catch (error) {
-    console.error("Error in DIGUU /api/chat:", error);
+    console.error("Error in DIGUU /api/chat:", error?.message || error);
+    const rawErrorMsg = error?.message || String(error);
     res.status(500).json({
-      error: error.message || "DIGUU AI experienced an error.",
-      fallback: "Hii! Connection thoda slow hai, par DIGUU hamesha aapke saath hai \u{1F495}. Let's try again!"
+      error: `[Gemini API Error] ${rawErrorMsg}`,
+      isError: true
     });
   }
 });
 app.post("/api/briefing", async (req, res) => {
   try {
     const { type, weather, reminders, calendar, memories, userName } = req.body;
-    const ai = getAiClient();
+    const ai = getAiClient(req);
     const isMorning = type === "morning";
     const prompt = isMorning ? `Generate a cheerful, energizing DIGUU AI Morning Briefing for ${userName || "Jaan"}.
 Context:
@@ -137,8 +189,8 @@ Include:
 2. Summary of today's achievements & goals completed
 3. Hydration & sleep recommendation
 4. Relaxing night thought or funny story joke to unwind.`;
-    const response = await ai.models.generateContent({
-      model: "gemini-3.6-flash",
+    const response = await generateContentWithFallback(ai, {
+      primaryModel: "gemini-3.6-flash",
       contents: prompt,
       config: {
         systemInstruction: "You are DIGUU AI, the ultimate caring AI Bestie."
@@ -146,14 +198,16 @@ Include:
     });
     res.json({ summary: response.text });
   } catch (error) {
-    console.error("Error in /api/briefing:", error);
-    res.status(500).json({ error: error.message });
+    console.error("Error in /api/briefing:", error?.message || error);
+    res.status(500).json({
+      error: `[Gemini API Error] ${error?.message || String(error)}`
+    });
   }
 });
 app.post("/api/creativity", async (req, res) => {
   try {
     const { toolType, prompt, extra } = req.body;
-    const ai = getAiClient();
+    const ai = getAiClient(req);
     let systemInstruction = "You are DIGUU AI's Creative Engine. Produce rich, high-quality, creative outputs.";
     let userPrompt = prompt;
     if (toolType === "email_msg") {
@@ -177,21 +231,76 @@ ${prompt}`;
       systemInstruction = "Provide innovative, creative, structured ideas and study notes.";
       userPrompt = `Generate 5 structured, creative ideas/notes for: ${prompt}`;
     }
-    const response = await ai.models.generateContent({
-      model: "gemini-3.6-flash",
+    const response = await generateContentWithFallback(ai, {
+      primaryModel: "gemini-3.6-flash",
       contents: userPrompt,
       config: { systemInstruction }
     });
     res.json({ result: response.text });
   } catch (error) {
-    console.error("Error in /api/creativity:", error);
-    res.status(500).json({ error: error.message });
+    console.error("Error in /api/creativity:", error?.message || error);
+    res.status(500).json({
+      error: `[Gemini API Error] ${error?.message || String(error)}`
+    });
+  }
+});
+app.post("/api/smart-scheduler", async (req, res) => {
+  try {
+    const { routines, reminders, weather, userName } = req.body;
+    const ai = getAiClient(req);
+    const prompt = `Analyze the user's daily routines and scheduled reminders against current weather conditions and potential time overlaps or conflicts.
+Context:
+User Name: ${userName || "Tarun"}
+Current Weather: ${typeof weather === "object" ? `${weather.temp}\xB0C, ${weather.condition} in ${weather.city}` : weather || "Clear Sky, 32\xB0C"}
+Active Routines: ${JSON.stringify(routines || [])}
+Scheduled Reminders / Calendar: ${JSON.stringify(reminders || [])}
+
+Generate intelligent, dynamic schedule adjustment recommendations.
+Identify:
+1. Weather Mismatches (e.g., outdoor workout during rain, extreme heat, or thunderstorm).
+2. Calendar/Time Overlaps (e.g., routine time conflicting with a reminder or work hours).
+3. Routine Optimizations (e.g., suggesting a better time slot for wellness/hydration).
+
+Respond strictly with a JSON array of objects with the exact key names:
+[
+  {
+    "id": "sugg-1",
+    "routineId": "r4",
+    "title": "Weather Alert: Adjust Fitness Routine",
+    "originalTime": "07:00 PM",
+    "suggestedTime": "06:15 PM",
+    "type": "weather_impact",
+    "severity": "high",
+    "reason": "Temperature is projected at 36\xB0C with high humidity at 07:00 PM. Shifting to 06:15 PM offers cooler conditions.",
+    "actionLabel": "Shift to 06:15 PM"
+  }
+]`;
+    const response = await generateContentWithFallback(ai, {
+      primaryModel: "gemini-3.6-flash",
+      contents: prompt,
+      config: {
+        systemInstruction: "You are DIGUU Smart Scheduler AI. Return a valid JSON array of schedule suggestions without markdown backticks."
+      }
+    });
+    let suggestions = [];
+    try {
+      const cleanJson = response.text.replace(/```json/g, "").replace(/```/g, "").trim();
+      suggestions = JSON.parse(cleanJson);
+    } catch (parseErr) {
+      console.warn("Failed to parse JSON from scheduler response:", parseErr);
+    }
+    res.json({ suggestions });
+  } catch (error) {
+    console.error("Error in /api/smart-scheduler:", error?.message || error);
+    res.status(500).json({
+      error: `[Gemini API Error] ${error?.message || String(error)}`
+    });
   }
 });
 app.post("/api/whatsapp-autoreply", async (req, res) => {
   try {
-    const { sender, message, userName, languageMode, rule, customContacts } = req.body;
-    const ai = getAiClient();
+    const { sender, message, userName, languageMode } = req.body;
+    const ai = getAiClient(req);
     const targetUserName = userName || "Tarun";
     const lang = languageMode || "hinglish";
     const prompt = `You are an AI WhatsApp Auto-Reply assistant acting on behalf of ${targetUserName}.
@@ -204,20 +313,19 @@ Requirements:
 - Language Mode: ${lang} (support Hindi, Hinglish, English, or Gujarati context as appropriate).
 - Address the message content directly and politely explain you will get back soon if busy.
 - Output ONLY the final reply message text directly without quotes, labels, or extra conversational filler.`;
-    const response = await ai.models.generateContent({
-      model: "gemini-3.6-flash",
+    const response = await generateContentWithFallback(ai, {
+      primaryModel: "gemini-3.6-flash",
       contents: prompt,
       config: {
         systemInstruction: `You are an auto-reply generator for ${targetUserName}. Produce direct, concise WhatsApp replies in ${lang}.`
       }
     });
-    const replyText = response.text ? response.text.trim().replace(/^["']|["']$/g, "") : `Hii! ${targetUserName} is currently occupied and will reply to you shortly.`;
+    const replyText = response.text ? response.text.trim().replace(/^["']|["']$/g, "") : "";
     res.json({ reply: replyText, sender, originalMessage: message });
   } catch (error) {
-    console.error("Error in /api/whatsapp-autoreply:", error);
+    console.error("Error in /api/whatsapp-autoreply:", error?.message || error);
     res.status(500).json({
-      error: error.message,
-      reply: `Hii! Thanks for your message. I am busy right now and will get back to you soon!`
+      error: `[Gemini API Error] ${error?.message || String(error)}`
     });
   }
 });
@@ -254,55 +362,59 @@ app.post("/api/tts", async (req, res) => {
       });
       if (ttsResponse.ok) {
         const arrayBuffer = await ttsResponse.arrayBuffer();
-        const base64Audio2 = Buffer.from(arrayBuffer).toString("base64");
-        res.json({ audioUrl: `data:audio/mp3;base64,${base64Audio2}`, lang: ttsLang });
+        const base64Audio = Buffer.from(arrayBuffer).toString("base64");
+        res.json({ audioUrl: `data:audio/mp3;base64,${base64Audio}`, lang: ttsLang });
         return;
       }
     } catch (err) {
       console.warn("Google TTS fetch warning, trying Gemini fallback:", err);
     }
-    const ai = getAiClient();
-    const response = await ai.models.generateContent({
-      model: "gemini-3.1-flash-tts-preview",
-      contents: [{ parts: [{ text: cleanText }] }],
-      config: {
-        responseModalities: ["AUDIO"],
-        speechConfig: {
-          voiceConfig: {
-            prebuiltVoiceConfig: { voiceName: selectedVoiceName }
+    try {
+      const ai = getAiClient(req);
+      const response = await ai.models.generateContent({
+        model: "gemini-3.1-flash-tts-preview",
+        contents: [{ parts: [{ text: cleanText }] }],
+        config: {
+          responseModalities: ["AUDIO"],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: { voiceName: selectedVoiceName }
+            }
           }
         }
+      });
+      const base64Audio = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+      if (base64Audio) {
+        const pcmBuffer = Buffer.from(base64Audio, "base64");
+        const sampleRate = 24e3;
+        const numChannels = 1;
+        const bitDepth = 16;
+        const wavHeader = Buffer.alloc(44);
+        wavHeader.write("RIFF", 0);
+        wavHeader.writeUInt32LE(36 + pcmBuffer.length, 4);
+        wavHeader.write("WAVE", 8);
+        wavHeader.write("fmt ", 12);
+        wavHeader.writeUInt32LE(16, 16);
+        wavHeader.writeUInt16LE(1, 20);
+        wavHeader.writeUInt16LE(numChannels, 22);
+        wavHeader.writeUInt32LE(sampleRate, 24);
+        wavHeader.writeUInt32LE(sampleRate * numChannels * (bitDepth / 8), 28);
+        wavHeader.writeUInt16LE(numChannels * (bitDepth / 8), 32);
+        wavHeader.writeUInt16LE(bitDepth, 34);
+        wavHeader.write("data", 36);
+        wavHeader.writeUInt32LE(pcmBuffer.length, 40);
+        const wavBuffer = Buffer.concat([wavHeader, pcmBuffer]);
+        const wavBase64 = wavBuffer.toString("base64");
+        res.json({ audioUrl: `data:audio/wav;base64,${wavBase64}`, lang: ttsLang });
+        return;
       }
-    });
-    const base64Audio = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
-    if (base64Audio) {
-      const pcmBuffer = Buffer.from(base64Audio, "base64");
-      const sampleRate = 24e3;
-      const numChannels = 1;
-      const bitDepth = 16;
-      const wavHeader = Buffer.alloc(44);
-      wavHeader.write("RIFF", 0);
-      wavHeader.writeUInt32LE(36 + pcmBuffer.length, 4);
-      wavHeader.write("WAVE", 8);
-      wavHeader.write("fmt ", 12);
-      wavHeader.writeUInt32LE(16, 16);
-      wavHeader.writeUInt16LE(1, 20);
-      wavHeader.writeUInt16LE(numChannels, 22);
-      wavHeader.writeUInt32LE(sampleRate, 24);
-      wavHeader.writeUInt32LE(sampleRate * numChannels * (bitDepth / 8), 28);
-      wavHeader.writeUInt16LE(numChannels * (bitDepth / 8), 32);
-      wavHeader.writeUInt16LE(bitDepth, 34);
-      wavHeader.write("data", 36);
-      wavHeader.writeUInt32LE(pcmBuffer.length, 40);
-      const wavBuffer = Buffer.concat([wavHeader, pcmBuffer]);
-      const wavBase64 = wavBuffer.toString("base64");
-      res.json({ audioUrl: `data:audio/wav;base64,${wavBase64}`, lang: ttsLang });
-    } else {
-      res.status(400).json({ error: "Could not generate speech audio." });
+    } catch (geminiError) {
+      console.warn("Gemini TTS quota or network error, defaulting to WebSpeech synthesis fallback:", geminiError?.message || geminiError);
     }
+    res.json({ fallbackToSpeechSynthesis: true, lang: ttsLang });
   } catch (error) {
-    console.error("Error in /api/tts:", error);
-    res.status(500).json({ error: error.message });
+    console.warn("Error in /api/tts:", error?.message || error);
+    res.json({ fallbackToSpeechSynthesis: true });
   }
 });
 app.post("/api/generate-image", async (req, res) => {

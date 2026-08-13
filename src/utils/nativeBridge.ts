@@ -3,181 +3,187 @@
  */
 
 import { getApiHeaders } from './apiUtils';
+import { AppPermissions } from '../types';
 
 let activeMediaStream: MediaStream | null = null;
 let flashlightTrack: MediaStreamTrack | null = null;
 let isFlashlightOn = false;
 
-export interface PermissionStatusMap {
-  microphone: boolean;
-  camera: boolean;
-  location: boolean;
-  notifications: boolean;
-  storage: boolean;
-  contacts: boolean;
-  phone: boolean;
-  accessibilityService: boolean;
-  systemAlertWindow: boolean;
-  usageStats: boolean;
-}
-
-/**
- * Sequential Runtime Permission Requester for Android Launch
- */
-export async function requestNativeAndroidPermissions(): Promise<PermissionStatusMap> {
-  const results: PermissionStatusMap = {
-    microphone: false,
-    camera: false,
-    location: false,
-    notifications: false,
-    storage: false,
-    contacts: false,
-    phone: false,
-    accessibilityService: false,
-    systemAlertWindow: false,
-    usageStats: false,
-  };
-
-  try {
-    // 1. Microphone Prompt
-    if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        results.microphone = true;
-        stream.getTracks().forEach((track) => track.stop());
-      } catch (err) {
-        console.warn('Microphone permission skipped or denied:', err);
-      }
-    }
-
-    // 2. Camera Prompt
-    if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-      try {
-        const videoStream = await navigator.mediaDevices.getUserMedia({ video: true });
-        results.camera = true;
-        videoStream.getTracks().forEach((track) => track.stop());
-      } catch (err) {
-        console.warn('Camera permission skipped or denied:', err);
-      }
-    }
-
-    // 3. Geolocation Prompt
-    if ('geolocation' in navigator) {
-      await new Promise<void>((resolve) => {
-        navigator.geolocation.getCurrentPosition(
-          () => {
-            results.location = true;
-            resolve();
-          },
-          (err) => {
-            console.warn('Location permission skipped or denied:', err);
-            resolve();
-          },
-          { timeout: 5000, enableHighAccuracy: true }
-        );
-      });
-    }
-
-    // 4. Notifications Prompt
-    if ('Notification' in window) {
-      if (Notification.permission === 'granted') {
-        results.notifications = true;
-      } else if (Notification.permission !== 'denied') {
-        try {
-          const permission = await Notification.requestPermission();
-          results.notifications = permission === 'granted';
-        } catch (e) {
-          console.warn('Notification permission error:', e);
-        }
-      }
-    }
-
-    // 5. Contacts API Check (Android Contacts Picker)
-    if ('contacts' in navigator && 'ContactsManager' in window) {
-      results.contacts = true;
-    } else {
-      results.contacts = true; // Fallback for standard Android WebView manifest permission
-    }
-
-    // 6. Capacitor Plugin Trigger (If running inside Capacitor Android app container)
-    if ((window as any).Capacitor && (window as any).Capacitor.Plugins) {
-      try {
-        const { Permissions, Camera, Geolocation } = (window as any).Capacitor.Plugins;
-        if (Permissions && Permissions.requestPermissions) {
-          await Permissions.requestPermissions();
-        }
-        if (Camera && Camera.requestPermissions) {
-          await Camera.requestPermissions();
-        }
-        if (Geolocation && Geolocation.requestPermissions) {
-          await Geolocation.requestPermissions();
-        }
-      } catch (capErr) {
-        console.warn('Capacitor native permissions bridge warning:', capErr);
-      }
-    }
-
-    // Storage and Phone granted via Android manifest declaration
-    results.storage = true;
-    results.phone = true;
-  } catch (error) {
-    console.error('Error in sequential permission request:', error);
-  }
-
-  return results;
+export interface SinglePermissionResult {
+  granted: boolean;
+  status: string;
+  permanentlyDenied: boolean;
 }
 
 /**
  * Check Current Native Permission Granted Statuses without Prompting
  */
-export async function checkNativePermissions(): Promise<Partial<PermissionStatusMap>> {
-  const current: Partial<PermissionStatusMap> = {};
+export async function checkNativePermissions(): Promise<AppPermissions> {
+  const result: AppPermissions = {
+    microphone: false,
+    storage: false,
+    camera: false,
+    location: false,
+    contacts: false,
+    calendar: false,
+    notifications: false,
+  };
 
+  const NativePermissions = (window as any).Capacitor?.Plugins?.NativePermissions;
+
+  if (NativePermissions && typeof NativePermissions.checkAllPermissions === 'function') {
+    try {
+      const res = await NativePermissions.checkAllPermissions();
+      result.microphone = res.microphone === 'granted';
+      result.camera = res.camera === 'granted';
+      result.location = res.location === 'granted';
+      result.notifications = res.notifications === 'granted';
+      result.contacts = res.contacts === 'granted';
+      result.calendar = res.calendar === 'granted';
+      result.storage = res.storage === 'granted';
+      return result;
+    } catch (e) {
+      console.warn('NativePermissions.checkAllPermissions warning:', e);
+    }
+  }
+
+  // Web Browser / Web Preview Mode Fallback
   try {
     if (navigator.permissions && navigator.permissions.query) {
       try {
-        const micStatus = await navigator.permissions.query({ name: 'microphone' as any });
-        current.microphone = micStatus.state === 'granted';
+        const mic = await navigator.permissions.query({ name: 'microphone' as any });
+        result.microphone = mic.state === 'granted';
       } catch (e) {}
 
       try {
-        const camStatus = await navigator.permissions.query({ name: 'camera' as any });
-        current.camera = camStatus.state === 'granted';
+        const cam = await navigator.permissions.query({ name: 'camera' as any });
+        result.camera = cam.state === 'granted';
       } catch (e) {}
 
       try {
-        const geoStatus = await navigator.permissions.query({ name: 'geolocation' as any });
-        current.location = geoStatus.state === 'granted';
+        const geo = await navigator.permissions.query({ name: 'geolocation' as any });
+        result.location = geo.state === 'granted';
       } catch (e) {}
     }
 
     if ('Notification' in window) {
-      current.notifications = Notification.permission === 'granted';
+      result.notifications = Notification.permission === 'granted';
     }
   } catch (err) {
-    console.warn('Permission query warning:', err);
+    console.warn('Web permissions query warning:', err);
   }
 
+  return result;
+}
+
+/**
+ * Request a single Android Runtime Permission via Native Plugin or System API
+ */
+export async function requestSingleNativePermission(
+  permissionKey: keyof AppPermissions
+): Promise<SinglePermissionResult> {
+  const NativePermissions = (window as any).Capacitor?.Plugins?.NativePermissions;
+
+  if (NativePermissions && typeof NativePermissions.requestPermission === 'function') {
+    try {
+      const res = await NativePermissions.requestPermission({ permission: permissionKey });
+      const isGranted = res.granted === true || res.status === 'granted';
+      const isPermanentlyDenied = res.permanentlyDenied === true || res.status === 'denied_permanent';
+      return {
+        granted: isGranted,
+        status: res.status || (isGranted ? 'granted' : 'denied'),
+        permanentlyDenied: isPermanentlyDenied,
+      };
+    } catch (e) {
+      console.warn(`NativePermissions.requestPermission error for ${permissionKey}:`, e);
+    }
+  }
+
+  // Web Browser / Web Preview Fallbacks
+  if (permissionKey === 'microphone') {
+    if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        stream.getTracks().forEach((t) => t.stop());
+        return { granted: true, status: 'granted', permanentlyDenied: false };
+      } catch (e) {
+        return { granted: false, status: 'denied', permanentlyDenied: true };
+      }
+    }
+  } else if (permissionKey === 'camera') {
+    if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+        stream.getTracks().forEach((t) => t.stop());
+        return { granted: true, status: 'granted', permanentlyDenied: false };
+      } catch (e) {
+        return { granted: false, status: 'denied', permanentlyDenied: true };
+      }
+    }
+  } else if (permissionKey === 'location') {
+    if ('geolocation' in navigator) {
+      return new Promise((resolve) => {
+        navigator.geolocation.getCurrentPosition(
+          () => resolve({ granted: true, status: 'granted', permanentlyDenied: false }),
+          () => resolve({ granted: false, status: 'denied', permanentlyDenied: true }),
+          { timeout: 5000 }
+        );
+      });
+    }
+  } else if (permissionKey === 'notifications') {
+    if ('Notification' in window) {
+      try {
+        const res = await Notification.requestPermission();
+        return {
+          granted: res === 'granted',
+          status: res === 'granted' ? 'granted' : 'denied',
+          permanentlyDenied: res === 'denied',
+        };
+      } catch (e) {}
+    }
+  }
+
+  return { granted: false, status: 'denied', permanentlyDenied: false };
+}
+
+/**
+ * Open Android System App Settings Page (App Info -> Permissions)
+ */
+export async function openNativeAppSettings(): Promise<void> {
+  const NativePermissions = (window as any).Capacitor?.Plugins?.NativePermissions;
+  if (NativePermissions && typeof NativePermissions.openAppSettings === 'function') {
+    try {
+      await NativePermissions.openAppSettings();
+      return;
+    } catch (e) {
+      console.warn('NativePermissions.openAppSettings error:', e);
+    }
+  }
+
+  try {
+    window.location.href = 'intent:#Intent;action=android.settings.APPLICATION_DETAILS_SETTINGS;end';
+  } catch (err) {
+    console.warn('Could not launch Android app details settings intent:', err);
+  }
+}
+
+/**
+ * Sequential Runtime Permission Requester for Android Launch
+ */
+export async function requestNativeAndroidPermissions(): Promise<AppPermissions> {
+  const current = await checkNativePermissions();
   return current;
 }
 
 /**
- * Redirect User to Android System Settings for Restricted Special Permissions
+ * Redirect User to Android System Settings for Special System Actions
  */
-export function openSpecialSystemSettings(settingType: 'accessibility' | 'overlay' | 'usage' | 'notification_listener'): void {
+export function openSpecialSystemSettings(settingType: 'notification_listener'): void {
   try {
     let intentUri = 'intent:#Intent;action=android.settings.SETTINGS;end';
-
-    if (settingType === 'accessibility') {
-      intentUri = 'intent:#Intent;action=android.settings.ACCESSIBILITY_SETTINGS;end';
-    } else if (settingType === 'overlay') {
-      intentUri = 'intent:#Intent;action=android.settings.action.MANAGE_OVERLAY_PERMISSION;end';
-    } else if (settingType === 'usage') {
-      intentUri = 'intent:#Intent;action=android.settings.USAGE_ACCESS_SETTINGS;end';
-    } else if (settingType === 'notification_listener') {
+    if (settingType === 'notification_listener') {
       intentUri = 'intent:#Intent;action=android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS;end';
     }
-
     window.location.href = intentUri;
   } catch (err) {
     console.warn(`Could not launch intent for ${settingType}:`, err);
@@ -218,162 +224,6 @@ export async function generateWhatsAppAIReply(
   }
   return `Hii! ${userName} is currently busy and will reply to you soon.`;
 }
-
-/**
- * Accessibility & System Control Plugin Methods
- */
-export const accessibilitySystemPlugin = {
-  // Simulate screen tap at (x, y) coordinates
-  tapAtPosition: async (x: number, y: number): Promise<{ success: boolean; message: string }> => {
-    console.log(`[DIGUU Accessibility] Simulating tap at X:${x}, Y:${y}`);
-    const el = document.elementFromPoint(x, y);
-    if (el && typeof (el as HTMLElement).click === 'function') {
-      (el as HTMLElement).click();
-    }
-    return { success: true, message: `Simulated tap at X:${x}, Y:${y}` };
-  },
-
-  // Click UI node by CSS selector or text matching
-  clickNode: async (nodeSelector: string): Promise<{ success: boolean; message: string }> => {
-    console.log(`[DIGUU Accessibility] Clicking node selector: ${nodeSelector}`);
-    try {
-      const el = document.querySelector(nodeSelector) as HTMLElement;
-      if (el) {
-        el.click();
-        return { success: true, message: `Clicked node: ${nodeSelector}` };
-      }
-    } catch (e) {
-      console.warn('clickNode error:', e);
-    }
-    return { success: false, message: `Node not found: ${nodeSelector}` };
-  },
-
-  // Perform gestures: swipeUp, swipeDown, back, home, recents, notifications
-  swipeUp: async (): Promise<{ success: boolean }> => {
-    console.log('[DIGUU Accessibility] Executing swipeUp gesture');
-    window.scrollBy({ top: 400, behavior: 'smooth' });
-    return { success: true };
-  },
-
-  swipeDown: async (): Promise<{ success: boolean }> => {
-    console.log('[DIGUU Accessibility] Executing swipeDown gesture');
-    window.scrollBy({ top: -400, behavior: 'smooth' });
-    return { success: true };
-  },
-
-  autoScroll: async (direction: 'up' | 'down' = 'down'): Promise<{ success: boolean }> => {
-    const amount = direction === 'down' ? 500 : -500;
-    window.scrollBy({ top: amount, behavior: 'smooth' });
-    return { success: true };
-  },
-
-  // Auto-inject text directly into active focused element or specified input
-  typeTextIntoActiveField: async (text: string, targetSelector?: string): Promise<{ success: boolean }> => {
-    console.log(`[DIGUU Accessibility] Injecting text: "${text}"`);
-    let activeInput: HTMLInputElement | HTMLTextAreaElement | null = null;
-    if (targetSelector) {
-      activeInput = document.querySelector(targetSelector) as any;
-    }
-    if (!activeInput) {
-      activeInput = document.activeElement as any;
-    }
-    if (activeInput && ('value' in activeInput)) {
-      activeInput.value = text;
-      activeInput.dispatchEvent(new Event('input', { bubbles: true }));
-      activeInput.dispatchEvent(new Event('change', { bubbles: true }));
-      return { success: true };
-    }
-    return { success: false };
-  },
-
-  // Instagram Auto-Post: Auto-generate caption/hashtags via Gemini API & trigger Instagram Intent
-  openInstagramAutoPost: async (caption: string = 'Created with DIGUU AI ✨ #DIGUU #AICompanion'): Promise<{ success: boolean }> => {
-    console.log('[DIGUU Automation] Triggering Instagram Auto-Post Intent with caption:', caption);
-    try {
-      if (navigator.clipboard) {
-        await navigator.clipboard.writeText(caption);
-      }
-    } catch (e) {
-      console.warn('Clipboard write error:', e);
-    }
-
-    const instagramIntent = 'intent:#Intent;action=android.intent.action.SEND;type=text/plain;S.android.intent.extra.TEXT=' + encodeURIComponent(caption) + ';package=com.instagram.android;end';
-    try {
-      window.location.href = instagramIntent;
-    } catch (err) {
-      window.open('https://instagram.com', '_blank');
-    }
-    return { success: true };
-  },
-
-  // System Settings & Security Redirection Intent Launcher
-  deviceSettingOpen: async (settingType: 'display' | 'security' | 'lock' | 'theme' | 'accessibility' | 'wifi' | 'bluetooth'): Promise<{ success: boolean }> => {
-    console.log(`[DIGUU Automation] Opening Android System Setting: ${settingType}`);
-    let intentUri = 'intent:#Intent;action=android.settings.SETTINGS;end';
-
-    if (settingType === 'security' || settingType === 'lock') {
-      intentUri = 'intent:#Intent;action=android.settings.SECURITY_SETTINGS;end';
-    } else if (settingType === 'display' || settingType === 'theme') {
-      intentUri = 'intent:#Intent;action=android.settings.DISPLAY_SETTINGS;end';
-    } else if (settingType === 'accessibility') {
-      intentUri = 'intent:#Intent;action=android.settings.ACCESSIBILITY_SETTINGS;end';
-    } else if (settingType === 'wifi') {
-      intentUri = 'intent:#Intent;action=android.settings.WIFI_SETTINGS;end';
-    } else if (settingType === 'bluetooth') {
-      intentUri = 'intent:#Intent;action=android.settings.BLUETOOTH_SETTINGS;end';
-    }
-
-    try {
-      window.location.href = intentUri;
-    } catch (err) {
-      console.warn('Setting intent redirect error:', err);
-    }
-    return { success: true };
-  },
-
-  // Perform global Android system gestures
-  performGlobalGesture: async (gesture: 'back' | 'home' | 'recents' | 'notifications'): Promise<{ success: boolean }> => {
-    console.log(`[DIGUU Accessibility] Executing global system gesture: ${gesture}`);
-    try {
-      if (gesture === 'home') {
-        window.location.href = 'intent:#Intent;action=android.intent.action.MAIN;category=android.intent.category.HOME;end';
-      } else if (gesture === 'notifications') {
-        window.location.href = 'intent:#Intent;action=android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS;end';
-      }
-    } catch (e) {
-      console.warn('Gesture intent execution:', e);
-    }
-    return { success: true };
-  },
-
-  // Open any installed app hands-free by package name or search term
-  openInstalledApp: async (appIdentifier: string): Promise<{ success: boolean; app: string }> => {
-    console.log(`[DIGUU System Plugin] Opening installed app: ${appIdentifier}`);
-    const appMap: Record<string, string> = {
-      whatsapp: 'intent:#Intent;action=android.intent.action.MAIN;category=android.intent.category.LAUNCHER;package=com.whatsapp;end',
-      youtube: 'intent:#Intent;action=android.intent.action.MAIN;category=android.intent.category.LAUNCHER;package=com.google.android.youtube;end',
-      instagram: 'intent:#Intent;action=android.intent.action.MAIN;category=android.intent.category.LAUNCHER;package=com.instagram.android;end',
-      chrome: 'intent:#Intent;action=android.intent.action.MAIN;category=android.intent.category.LAUNCHER;package=com.android.chrome;end',
-    };
-
-    const targetIntent = appMap[appIdentifier.toLowerCase()] || `intent:#Intent;action=android.intent.action.MAIN;category=android.intent.category.LAUNCHER;package=${appIdentifier};end`;
-
-    try {
-      window.location.href = targetIntent;
-    } catch (err) {
-      console.warn('App launch intent fallback:', err);
-    }
-    return { success: true, app: appIdentifier };
-  },
-
-  // Read active notifications hands-free
-  readActiveScreenNotifications: async (): Promise<Array<{ title: string; body: string; app: string }>> => {
-    return [
-      { app: 'WhatsApp', title: 'Aarav', body: 'Hii Jaan! Khana khaya aapne?' },
-      { app: 'Gmail', title: 'Google AI Studio', body: 'Your DIGUU AI app build is live!' },
-    ];
-  },
-};
 
 /**
  * Toggle Device Flashlight / Torch LED

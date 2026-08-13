@@ -33,7 +33,7 @@ import {
   ChevronUp
 } from 'lucide-react';
 import { UserProfile, AppPermissions, WhatsAppAutoReplyLog } from '../types';
-import { openSpecialSystemSettings, generateWhatsAppAIReply } from '../utils/nativeBridge';
+import { openSpecialSystemSettings, generateWhatsAppAIReply, openNativeAppSettings } from '../utils/nativeBridge';
 
 import avatarMain from '../assets/images/diguu_avatar_main_1785882815230.jpg';
 import avatarWink from '../assets/images/diguu_avatar_wink_1785882896630.jpg';
@@ -168,8 +168,7 @@ export const CustomizationView: React.FC<CustomizationViewProps> = React.memo(({
     { key: 'location', label: 'Location Access', desc: 'For weather updates and travel navigation time' },
     { key: 'contacts', label: 'Contacts Access', desc: 'For calling and sending messages to friends/family' },
     { key: 'calendar', label: 'Calendar Access', desc: 'For scheduling reminders and morning briefings' },
-    { key: 'notifications', label: 'Notifications', desc: 'For proactive water, sleep, and stretch alerts' },
-    { key: 'accessibility', label: 'Accessibility Service', desc: 'For full device control and hands-free routines' },
+    { key: 'notifications', label: 'Notifications', desc: 'For proactive briefings, alarms, and alerts' },
   ];
 
   const [openSections, setOpenSections] = useState({
@@ -732,7 +731,16 @@ export const CustomizationView: React.FC<CustomizationViewProps> = React.memo(({
                     className="p-2.5 rounded-2xl bg-slate-950/80 border border-slate-800 flex items-center justify-between"
                   >
                     <div>
-                      <div className="text-xs font-semibold text-slate-200">{item.label}</div>
+                      <div className="text-xs font-semibold text-slate-200 flex items-center gap-2">
+                        <span>{item.label}</span>
+                        <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold border ${
+                          permissions[item.key]
+                            ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30'
+                            : 'bg-slate-800 text-slate-400 border-slate-700'
+                        }`}>
+                          {permissions[item.key] ? 'Granted ✓' : 'Denied'}
+                        </span>
+                      </div>
                       <div className="text-[10px] text-slate-400">{item.desc}</div>
                     </div>
 
@@ -747,6 +755,17 @@ export const CustomizationView: React.FC<CustomizationViewProps> = React.memo(({
                     </button>
                   </div>
                 ))}
+              </div>
+
+              <div className="pt-2">
+                <button
+                  type="button"
+                  onClick={() => openNativeAppSettings()}
+                  className="w-full py-2.5 px-3 rounded-xl bg-slate-950 border border-indigo-500/30 hover:border-indigo-500/60 text-indigo-300 text-xs font-bold flex items-center justify-center gap-2 transition-all cursor-pointer"
+                >
+                  <Lock className="w-3.5 h-3.5 text-indigo-400" />
+                  <span>Open Android App Info & Permissions Settings</span>
+                </button>
               </div>
             </div>
           </motion.div>

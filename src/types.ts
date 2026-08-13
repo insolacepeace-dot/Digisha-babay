@@ -113,14 +113,8 @@ export interface AppPermissions {
   camera: boolean;
   location: boolean;
   contacts: boolean;
-  phone: boolean;
-  sms: boolean;
   calendar: boolean;
-  accessibility: boolean;
   notifications: boolean;
-  alarms: boolean;
-  usageAccess: boolean;
-  deviceAdmin: boolean;
 }
 
 export interface QuickActionItem {

@@ -214,19 +214,13 @@ export const initialHabits: HabitGoal[] = [
 ];
 
 export const initialPermissions: AppPermissions = {
-  microphone: true,
-  storage: true,
-  camera: true,
-  location: true,
-  contacts: true,
-  phone: true,
-  sms: true,
-  calendar: true,
-  accessibility: true,
-  notifications: true,
-  alarms: true,
-  usageAccess: true,
-  deviceAdmin: true,
+  microphone: false,
+  storage: false,
+  camera: false,
+  location: false,
+  contacts: false,
+  calendar: false,
+  notifications: false,
 };
 
 export const initialQuickActions: QuickActionItem[] = [
